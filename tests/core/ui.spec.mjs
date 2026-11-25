@@ -60,7 +60,12 @@ test('the tour menu replaces the reader', async ({ mount }) => {
   await expect(tours).toHaveCount(0);
 });
 
-test('resetViewer returns the camera to the scene view', async ({ mount }) => {
+test('resetViewer returns the camera to the scene view', async ({ mount, site }) => {
+  // Auto-zoom frames the model a couple of frames after scene-load, so the view read below could
+  // precede it. An explicit view without auto-zoom holds from scene-load on.
+  const document = sceneDocument({ models: [{ derivatives: { High: 'cube.glb' } }] });
+  Object.assign(document.setups[0].navigation, { autoZoom: false, orbit: { orbit: [-25, 30, 0], offset: [0, 0, 8] } });
+  site.set('scene.svx.json', document);
   const explorer = await load(mount);
   const orbit = await explorer.call('getCameraOrbit');
   const offset = await explorer.call('getCameraOffset');
