@@ -48,8 +48,14 @@ jobs:
       - name: Build Voyager ${{ matrix.voyager }}
         run: scripts/build-voyager.sh https://github.com/Holusion/dpo-voyager ${{ matrix.voyager }} .voyager/${{ matrix.voyager }}
 
+      # An annotation shows on the run's page, next to any failure.
       - name: Record the tested revision
-        run: echo "Voyager \`${{ matrix.voyager }}\` at $(git -C .voyager/${{ matrix.voyager }} rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+        working-directory: .voyager/${{ matrix.voyager }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          subject=$(git log -1 --format=%s)
+          echo "::notice title=Voyager ${{ matrix.voyager }}::${sha::7} $subject"
+          echo "Voyager \`${{ matrix.voyager }}\` at [\`${sha::7}\`](https://github.com/Holusion/dpo-voyager/commit/$sha): $subject" >> "$GITHUB_STEP_SUMMARY"
 
       - run: npx playwright test ${{ matrix.args }}
 
