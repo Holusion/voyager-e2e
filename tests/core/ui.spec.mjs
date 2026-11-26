@@ -79,3 +79,20 @@ test('resetViewer returns the camera to the scene view', async ({ mount, site })
   await expect.poll(() => explorer.call('getCameraOffset')).toEqual(offset);
   expect(await explorer.call('getCameraOrbit')).toEqual(orbit);
 });
+
+// The tool bar's panel is centered, at most 960px wide: beside it, buttons under the bar stay usable.
+// Pending https://github.com/Smithsonian/dpo-voyager/pull/543
+test('the tool bar leaves the buttons beside its panel clickable', { tag: '@pending:toolbar-padding' }, async ({ page, mount }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const explorer = await load(mount);
+  await explorer.call('setToolsEnabled', true);
+  const panel = await explorer.locator('sv-tool-bar .sv-blue-bar').boundingBox();
+  const open = await explorer.locator('#main-help').boundingBox();
+  // Otherwise the panel would rightly take the click.
+  expect(open.x).toBeGreaterThanOrEqual(panel.x + panel.width);
+
+  // Where a visitor sees the button, whatever is on top of it.
+  await page.mouse.click(open.x + open.width / 2, open.y + open.height / 2);
+
+  await expect(explorer.locator('.sv-main-help')).toBeVisible();
+});
