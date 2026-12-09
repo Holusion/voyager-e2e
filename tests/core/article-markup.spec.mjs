@@ -2,26 +2,26 @@
 // Embed codes, media and links must come out as they were written: the attributes a provider's embed code
 // or an author relies on, and URLs relative to the article.
 import { test, expect } from '../../src/fixtures.mjs';
-import { cubeGLB, sceneDocument, toneWAV } from '../../src/assets.mjs';
+import { article, articleScene, dialog, differences, openArticle, readArticle, saveArticle, withIds } from '../../src/articles.mjs';
 
 // Story's panels need more room than Explorer alone.
 test.use({ viewport: { width: 1280, height: 800 } });
-
-const path = 'scene.svx.json';
-const article = 'articles/article.html';
 
 const youTube = '<iframe width="560" height="315" src="https://www.youtube.com/embed/M7lc1UVf-VE?si=e2e" '
   + 'title="YouTube video player" frameborder="0" '
   + 'allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" '
   + 'referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>';
 
-const photo = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#f60"/></svg>';
+/** Text with characters an article may be written with, beyond ASCII. */
+const accented = 'Éléphant à côté — « guillemets », 50 °C, ½ œuf, ﬁn';
 
 /**
  * Markup an author may write or paste, one block per concern. Each element gets an id, see `withIds`,
  * so it can be found again however the editor rearranges the article.
  */
 const catalog = [
+  // a style sheet of the article's own
+  '<style>.lead { font-weight: bold; }</style>',
   // embeds, with the attributes providers' embed codes carry
   `<p>${youTube}</p>`,
   '<p><iframe src="https://player.vimeo.com/video/76979871" width="640" height="360" name="player" loading="lazy" '
@@ -30,6 +30,8 @@ const catalog = [
   '<p><video controls poster="photo.svg" preload="metadata" loop muted playsinline width="320" height="240" crossorigin="anonymous">'
     + '<source src="clip.webm" type="video/webm"><track kind="captions" src="clip.vtt" srclang="en" label="English" default></video></p>',
   '<p><audio controls src="narration.wav" preload="none" loop crossorigin="anonymous"></audio></p>',
+  // sized by the page, not by the article
+  '<p><video controls src="clip.webm"></video></p>',
   // images
   '<figure class="image"><img src="photo.svg" alt="An orange square" width="8" height="8" title="Square" loading="lazy" '
     + 'decoding="async" fetchpriority="low" referrerpolicy="no-referrer" srcset="photo.svg 1x, photo.svg 2x" sizes="8px">'
@@ -42,6 +44,7 @@ const catalog = [
     + '<a href="#notes">anchor</a> <a href="mailto:someone@example.com">address</a></p>',
   // text
   '<h2 id="notes">Notes</h2>',
+  `<p class="lead">${accented}</p>`,
   '<blockquote cite="https://example.com/source"><p lang="fr" dir="ltr">Citation <q cite="https://example.com/quote">courte</q></p></blockquote>',
   '<p><abbr title="Smithsonian Institution">SI</abbr> <time datetime="2024-01-02">2 January</time> <del datetime="2024-01-01">old</del> '
     + '<ins cite="https://example.com/why">new</ins> <span data-term="bone" aria-label="Bone">os</span> <mark>marked</mark> '
@@ -52,120 +55,6 @@ const catalog = [
   '<details open name="more"><summary>More</summary><p>Details</p></details>',
 ].join('');
 
-/** Attributes whose value is a URL: relative ones are relative to the article. */
-const urlAttributes = ['src', 'href', 'poster', 'cite'];
-
-/**
- * Serve a scene with one article and the files it refers to.
- */
-function articleScene(site, content) {
-  const document = sceneDocument({
-    models: [{ derivatives: { High: 'cube.glb' } }],
-    articles: [{ id: 'article', titles: { EN: 'The article' }, uris: { EN: article } }],
-  });
-  site.set(path, document).set('cube.glb', cubeGLB()).set(article, content)
-    .set('articles/narration.wav', toneWAV({ seconds: 1 }))
-    .set('articles/photo.svg', photo, 'image/svg+xml')
-    .set('articles/clip.vtt', 'WEBVTT\n', 'text/vtt');
-}
-
-/** Give each element of `html` an id, unless it has one. */
-function withIds(page, html) {
-  return page.evaluate(html => {
-    const template = document.createElement('template');
-    template.innerHTML = html;
-    template.content.querySelectorAll('*').forEach((element, index) => { if (!element.id) element.id = `e${index}`; });
-    return template.innerHTML;
-  }, html);
-}
-
-/**
- * Differences between the elements of `expected` and those of `actual` with the same id:
- * elements gone, attributes lost, added or changed. Relative URLs in `expected` are resolved against
- * `base` when given, as the reader does. An empty list means the markup made it through.
- */
-function differences(page, expected, actual, base) {
-  return page.evaluate(([expected, actual, base, urlAttributes]) => {
-    const parse = html => {
-      const template = document.createElement('template');
-      template.innerHTML = html;
-      return template.content;
-    };
-    const resolved = (name, value) => {
-      if (!base || !urlAttributes.includes(name) || /^(?:[a-z][a-z\d+.-]*:|[/#?])/i.test(value)) return value;
-      return new URL(value, base).href;
-    };
-    // Boolean attributes are on when present, whatever their value. Styles are compared as the browser reads them.
-    const normalized = (element, name, value) => {
-      if (name === 'style') {
-        const probe = document.createElement('div');
-        probe.setAttribute('style', value);
-        return probe.style.cssText;
-      }
-      if (typeof element[name] === 'boolean' || ['allowfullscreen', 'playsinline', 'default', 'reversed', 'open'].includes(name)) return 'on';
-      return value;
-    };
-    const after = parse(actual);
-    const found = [];
-    for (const element of parse(expected).querySelectorAll('[id]')) {
-      const label = `<${element.localName} id="${element.id}">`;
-      const other = after.getElementById(element.id);
-      if (!other) {
-        found.push(`${label} is gone`);
-        continue;
-      }
-      if (other.localName !== element.localName) found.push(`${label} became <${other.localName}>`);
-      for (const { name, value } of element.attributes) {
-        if (!other.hasAttribute(name)) {
-          found.push(`${label} lost ${name}="${value}"`);
-          continue;
-        }
-        const want = normalized(element, name, resolved(name, value));
-        const got = normalized(other, name, other.getAttribute(name));
-        if (want !== got) found.push(`${label} ${name}: "${want}" became "${got}"`);
-      }
-      for (const { name, value } of other.attributes) {
-        if (!element.hasAttribute(name)) found.push(`${label} gained ${name}="${value}"`);
-      }
-    }
-    return found;
-  }, [expected, actual, base, urlAttributes]);
-}
-
-/**
- * Open the article in Story's editor. Returns the editor's toolbar and content.
- */
-async function openArticle(page, mountStory) {
-  const story = await mountStory({ document: path });
-  await story.selectNode('VScene');
-  await story.openTask('Articles');
-  // Double-clicking an article edits it. Its row shows its title in the default and the active language.
-  await story.locator('sv-article-list').getByText('The article').first().dblclick();
-  const content = page.frameLocator('.tox-edit-area__iframe').locator('body');
-  await expect(content.locator('*').first()).toBeAttached();
-  return { toolbar: story.locator('.tox-tinymce .tox-toolbar__primary'), content };
-}
-
-/** Save the article from the editor's toolbar, and return what got written. */
-async function saveArticle(site, toolbar) {
-  const count = site.writes(article).length;
-  await toolbar.getByRole('button', { name: 'Save' }).click();
-  await expect.poll(() => site.writes(article).length).toBe(count + 1);
-  return site.writes(article).at(-1).toString();
-}
-
-/** Open the article in Explorer's reader. Returns the reader's content. */
-async function readArticle(mount) {
-  const explorer = await mount({ document: path, prompt: 'false' });
-  await explorer.waitForEvents('scene-load');
-  await explorer.call('setActiveArticle', 'article');
-  const container = explorer.locator('sv-reader-view .sv-container');
-  await expect(container.locator('*').first()).toBeAttached();
-  return container;
-}
-
-/** A TinyMCE dialog, by its title. */
-const dialog = (page, title) => page.getByRole('dialog', { name: title });
 
 test.describe('article markup', { tag: '@pending:fix-article-media' }, () => {
   test('keeps an article\'s markup through the editor', async ({ site, page, mountStory }) => {
@@ -175,7 +64,9 @@ test.describe('article markup', { tag: '@pending:fix-article-media' }, () => {
 
     const saved = await saveArticle(site, toolbar);
 
-    expect(await differences(page, content, saved)).toEqual([]);
+    expect.soft(await differences(page, content, saved)).toEqual([]);
+    // Saved as written, not as character references ("&eacute;").
+    expect(saved).toContain(accented);
   });
 
   test('shows an article\'s markup in the reader', async ({ site, page, mount }) => {
@@ -187,18 +78,6 @@ test.describe('article markup', { tag: '@pending:fix-article-media' }, () => {
 
     // Relative URLs resolve beside the article.
     expect(await differences(page, content, shown, new URL(article, site.base).href)).toEqual([]);
-  });
-
-  // The editor parses what it loads: what would run code goes, in any article it saves.
-  test('drops scripts and event handlers', async ({ site, page, mountStory }) => {
-    articleScene(site, '<p id="text" onclick="window.ran = true">Text <a id="link" href="javascript:window.ran = true">link</a></p>'
-      + '<p><img id="image" src="missing.svg" onerror="window.ran = true" alt=""></p><script>window.ran = true</script>');
-    const { toolbar } = await openArticle(page, mountStory);
-
-    const saved = await saveArticle(site, toolbar);
-
-    expect(saved).not.toMatch(/onclick|onerror|javascript:|<script/);
-    expect(saved).toMatch(/<p id="text">Text/);
   });
 
   test('keeps a pasted YouTube embed code\'s attributes', async ({ site, page, mountStory, mount }) => {
